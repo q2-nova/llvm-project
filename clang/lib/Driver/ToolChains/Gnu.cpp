@@ -1427,7 +1427,8 @@ bool clang::driver::findMIPSMultilibs(const Driver &D,
   addMultilibFlag(isMips16(Args), "-mips16", Flags);
   addMultilibFlag(CPUName == "mips32", "-march=mips32", Flags);
   addMultilibFlag(CPUName == "mips32r2" || CPUName == "mips32r3" ||
-                      CPUName == "mips32r5" || CPUName == "p5600",
+                      CPUName == "mips32r5" || CPUName == "p5600" ||
+                      CPUName == "x2000",
                   "-march=mips32r2", Flags);
   addMultilibFlag(CPUName == "mips32r6", "-march=mips32r6", Flags);
   addMultilibFlag(CPUName == "mips64", "-march=mips64", Flags);

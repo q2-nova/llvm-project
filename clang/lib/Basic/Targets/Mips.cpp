@@ -57,7 +57,7 @@ static constexpr llvm::StringLiteral ValidCPUNames[] = {
     {"mips32"}, {"mips32r2"}, {"mips32r3"}, {"mips32r5"}, {"mips32r6"},
     {"mips64"}, {"mips64r2"}, {"mips64r3"}, {"mips64r5"}, {"mips64r6"},
     {"octeon"}, {"octeon+"},  {"p5600"},    {"r5900"},    {"i6400"},
-    {"i6500"}};
+    {"i6500"},  {"x2000"}};
 
 bool MipsTargetInfo::isValidCPUName(StringRef Name) const {
   return llvm::is_contained(ValidCPUNames, Name);
@@ -73,7 +73,7 @@ unsigned MipsTargetInfo::getISARev() const {
       .Cases({"mips32", "mips64"}, 1)
       .Cases({"mips32r2", "mips64r2", "octeon", "octeon+"}, 2)
       .Cases({"mips32r3", "mips64r3"}, 3)
-      .Cases({"mips32r5", "mips64r5", "p5600"}, 5)
+      .Cases({"mips32r5", "mips64r5", "p5600", "x2000"}, 5)
       .Cases({"mips32r6", "mips64r6", "i6400", "i6500"}, 6)
       .Default(0);
 }
