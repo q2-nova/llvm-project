@@ -256,6 +256,7 @@ include "MipsCombine.td"
 include "MipsScheduleI6400.td"
 include "MipsScheduleP5600.td"
 include "MipsScheduleGeneric.td"
+include "MipsScheduleX2000.td"
 
 defm : RemapAllTargetPseudoPointerOperands<mips_ptr_rc>;
 
@@ -279,6 +280,14 @@ def ImplI6400
 def ImplI6500
     : SubtargetFeature<"i6500", "ProcImpl", "MipsSubtarget::CPU::I6500",
                        "MIPS I6500 Processor", [FeatureMips64r6, FeatureMSA]>;
+
+// The Ingenic X2000 (XBurst II): MIPS32r5 with MSA. The feature selects the
+// measured vectorization costs (MipsTargetTransformInfo.cpp), unaligned MSA
+// loads and stores, and the MSA lowering of narrowing conversions.
+def ImplX2000 : SubtargetFeature<"x2000", "ProcImpl",
+                                 "MipsSubtarget::CPU::X2000",
+                                 "Ingenic X2000 (XBurst II)",
+                                 [FeatureMips32r5, FeatureMSA]>;
 
 class Proc<string Name, list<SubtargetFeature> Features>
  : ProcessorModel<Name, MipsGenericModel, Features>;
@@ -306,6 +315,7 @@ def : ProcessorModel<"p5600", MipsP5600Model, [ImplP5600]>;
 def : Proc<"r5900", [FeatureR5900]>;
 def : ProcessorModel<"i6400", MipsI6400Model, [ImplI6400]>;
 def : ProcessorModel<"i6500", MipsI6400Model, [ImplI6500]>;
+def : ProcessorModel<"x2000", MipsX2000Model, [ImplX2000]>;
 
 def MipsAsmParser : AsmParser {
   let ShouldEmitMatchRegisterName = 0;

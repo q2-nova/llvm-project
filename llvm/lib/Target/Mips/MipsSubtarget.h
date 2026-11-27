@@ -52,7 +52,7 @@ class MipsSubtarget : public MipsGenSubtargetInfo {
     Mips3, Mips4, Mips5, Mips64, Mips64r2, Mips64r3, Mips64r5, Mips64r6
   };
 
-  enum class CPU { Others, P5600, I6400, I6500 };
+  enum class CPU { Others, P5600, I6400, I6500, X2000 };
 
   // Used to avoid printing dsp warnings multiple times.
   static bool DspWarningPrinted;
@@ -243,6 +243,7 @@ public:
   bool isPositionIndependent() const;
   /// This overrides the PostRAScheduler bit in the SchedModel for each CPU.
   bool enablePostRAScheduler() const override;
+  bool enableMachineScheduler() const override;
   void getCriticalPathRCs(RegClassVector &CriticalPathRCs) const override;
   CodeGenOptLevel getOptLevelToEnablePostRAScheduler() const override;
 
@@ -343,6 +344,7 @@ public:
   bool hasDSPR3() const { return HasDSPR3; }
   bool has3D() const { return Has3D; }
   bool hasMSA() const { return HasMSA; }
+  bool isX2000() const { return ProcImpl == CPU::X2000; }
   bool disableMadd4() const { return DisableMadd4; }
   bool hasEVA() const { return HasEVA; }
   bool hasMT() const { return HasMT; }

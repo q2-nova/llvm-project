@@ -165,6 +165,17 @@ MipsSETargetLowering::MipsSETargetLowering(const MipsTargetMachine &TM,
 
     setTargetDAGCombine(
         {ISD::AND, ISD::OR, ISD::SRA, ISD::VSELECT, ISD::XOR, ISD::FP_TO_UINT});
+    if (Subtarget.isX2000()) {
+      setTargetDAGCombine({ISD::TRUNCATE, ISD::SINT_TO_FP, ISD::UINT_TO_FP,
+                           ISD::FP_TO_SINT, ISD::FP_TO_SINT_SAT,
+                           ISD::FP_TO_UINT_SAT});
+      // ftrunc_s and ftrunc_u saturate and give 0 for a NaN, which is what
+      // the saturating conversions specify.
+      for (MVT VT : {MVT::v4i32, MVT::v2i64}) {
+        setOperationAction(ISD::FP_TO_SINT_SAT, VT, Custom);
+        setOperationAction(ISD::FP_TO_UINT_SAT, VT, Custom);
+      }
+    }
   }
 
   if (!Subtarget.useSoftFloat()) {
@@ -564,6 +575,18 @@ SDValue MipsSETargetLowering::lowerFP_TO_FP16(SDValue Op,
 
 bool MipsSETargetLowering::allowsMisalignedMemoryAccesses(
     EVT VT, unsigned, Align, MachineMemOperand::Flags, unsigned *Fast) const {
+  // MSA loads and stores take any address. On the X2000 an unaligned ld
+  // costs 1.5 cycles against 1.0, where the generic expansion copies the
+  // vector through an aligned stack slot word by word.
+  if (Subtarget.isX2000() && Subtarget.hasMSA() && VT.isSimple() &&
+      VT.is128BitVector() && isTypeLegal(VT)) {
+    if (Fast)
+      *Fast = 1;
+    return true;
+  }
+  if (!VT.isSimple())
+    return false;
+
   MVT::SimpleValueType SVT = VT.getSimpleVT().SimpleTy;
 
   if (Subtarget.systemSupportsUnalignedAccess()) {
@@ -603,6 +626,22 @@ SDValue MipsSETargetLowering::LowerOperation(SDValue Op,
   case ISD::UDIVREM:   return lowerMulDiv(Op, MipsISD::DivRemU, true, true,
                                           DAG);
   case ISD::INTRINSIC_WO_CHAIN: return lowerINTRINSIC_WO_CHAIN(Op, DAG);
+  case ISD::FP_TO_SINT_SAT:
+  case ISD::FP_TO_UINT_SAT: {
+    // X2000: a saturating conversion to the float's own element size is
+    // ftrunc_s or ftrunc_u (as for the mips.ftrunc intrinsics below).
+    // Anything else is expanded.
+    EVT VT = Op.getValueType();
+    SDValue Src = Op.getOperand(0);
+    if (!VT.isVector() ||
+        cast<VTSDNode>(Op.getOperand(1))->getVT() != VT.getScalarType() ||
+        !Src.getValueType().isVector() ||
+        Src.getValueType().getScalarSizeInBits() != VT.getScalarSizeInBits())
+      return SDValue();
+    return DAG.getNode(Op.getOpcode() == ISD::FP_TO_SINT_SAT ? ISD::FP_TO_SINT
+                                                             : ISD::FP_TO_UINT,
+                       SDLoc(Op), VT, Src);
+  }
   case ISD::INTRINSIC_W_CHAIN:  return lowerINTRINSIC_W_CHAIN(Op, DAG);
   case ISD::INTRINSIC_VOID:     return lowerINTRINSIC_VOID(Op, DAG);
   case ISD::EXTRACT_VECTOR_ELT: return lowerEXTRACT_VECTOR_ELT(Op, DAG);
@@ -1219,6 +1258,168 @@ static SDValue performFP_TO_UINTCombine(SDNode *N, SelectionDAG &DAG) {
   return DAG.getNode(ISD::FP_TO_SINT, SDLoc(N), VT, Src);
 }
 
+// X2000: narrow the elements of a vector with pckev instead of moving each
+// one through a GPR, which is what the generic legalization of TRUNCATE to
+// a type that is not a full register does.
+//
+//   (trunc vNiM X) to vNiK, M = 2K or 4K or 8K, X made of 128-bit registers
+//
+// Each level bitcasts the registers to elements of half the size and keeps
+// the even ones (the low halves, little-endian): pckev of two registers, or
+// of one register with itself when only one is left.
+static SDValue performX2000TRUNCATECombine(SDNode *N, SelectionDAG &DAG,
+                                           TargetLowering::DAGCombinerInfo &DCI,
+                                           const MipsSubtarget &Subtarget) {
+  if (!Subtarget.isX2000() || !Subtarget.hasMSA() || !Subtarget.isLittle() ||
+      !DCI.isBeforeLegalize())
+    return SDValue();
+  SDValue Src = N->getOperand(0);
+  EVT SrcVT = Src.getValueType();
+  EVT DstVT = N->getValueType(0);
+  if (!SrcVT.isFixedLengthVector() || !DstVT.isFixedLengthVector())
+    return SDValue();
+  unsigned SrcBits = SrcVT.getScalarSizeInBits();
+  unsigned DstBits = DstVT.getScalarSizeInBits();
+  if ((SrcBits != 16 && SrcBits != 32 && SrcBits != 64) ||
+      (DstBits != 8 && DstBits != 16 && DstBits != 32) || DstBits >= SrcBits)
+    return SDValue();
+  unsigned NumRegs = SrcVT.getSizeInBits() / 128;
+  if (SrcVT.getSizeInBits() % 128 != 0 || !isPowerOf2_32(NumRegs))
+    return SDValue();
+
+  SDLoc DL(N);
+  SmallVector<SDValue, 8> Regs;
+  MVT RegVT = MVT::getVectorVT(MVT::getIntegerVT(SrcBits), 128 / SrcBits);
+  if (NumRegs == 1)
+    Regs.push_back(Src);
+  else
+    for (unsigned I = 0; I < NumRegs; ++I)
+      Regs.push_back(DAG.getNode(
+          ISD::EXTRACT_SUBVECTOR, DL, RegVT, Src,
+          DAG.getVectorIdxConstant(I * RegVT.getVectorNumElements(), DL)));
+
+  for (unsigned Bits = SrcBits / 2; Bits >= DstBits; Bits /= 2) {
+    unsigned Lanes = 128 / Bits;
+    MVT HalfVT = MVT::getVectorVT(MVT::getIntegerVT(Bits), Lanes);
+    SmallVector<SDValue, 8> Next;
+    if (Regs.size() == 1) {
+      // The low half of the result holds the narrowed elements.
+      SmallVector<int, 16> Mask(Lanes, -1);
+      for (unsigned I = 0; I < Lanes / 2; ++I)
+        Mask[I] = 2 * I;
+      SDValue R = DAG.getBitcast(HalfVT, Regs[0]);
+      Next.push_back(DAG.getVectorShuffle(HalfVT, DL, R, DAG.getUNDEF(HalfVT), Mask));
+    } else {
+      SmallVector<int, 16> Mask(Lanes);
+      for (unsigned I = 0; I < Lanes; ++I)
+        Mask[I] = 2 * I;
+      for (unsigned I = 0; I < Regs.size(); I += 2)
+        Next.push_back(DAG.getVectorShuffle(HalfVT, DL,
+                                            DAG.getBitcast(HalfVT, Regs[I]),
+                                            DAG.getBitcast(HalfVT, Regs[I + 1]),
+                                            Mask));
+    }
+    Regs = std::move(Next);
+  }
+
+  if (Regs.size() > 1)
+    return DAG.getNode(ISD::CONCAT_VECTORS, DL, DstVT, Regs);
+  if (DstVT.getSizeInBits() == 128)
+    return DAG.getBitcast(DstVT, Regs[0]);
+  return DAG.getNode(ISD::EXTRACT_SUBVECTOR, DL, DstVT, Regs[0],
+                     DAG.getVectorIdxConstant(0, DL));
+}
+
+// X2000: conversions between integer and float vectors whose element sizes
+// differ are scalarized by the generic legalization. Convert at the float's
+// element size (ffint, ftrunc) and extend or narrow the integers in vector
+// registers.
+static SDValue performX2000IntFPCombine(SDNode *N, SelectionDAG &DAG,
+                                        TargetLowering::DAGCombinerInfo &DCI,
+                                        const MipsSubtarget &Subtarget) {
+  if (!Subtarget.isX2000() || !Subtarget.hasMSA() || !Subtarget.isLittle() ||
+      !DCI.isBeforeLegalize())
+    return SDValue();
+  SDValue Src = N->getOperand(0);
+  EVT SrcVT = Src.getValueType();
+  EVT DstVT = N->getValueType(0);
+  if (!SrcVT.isFixedLengthVector() || !DstVT.isFixedLengthVector())
+    return SDValue();
+  SDLoc DL(N);
+  unsigned Lanes = DstVT.getVectorNumElements();
+  unsigned SrcBits = SrcVT.getScalarSizeInBits();
+  unsigned DstBits = DstVT.getScalarSizeInBits();
+  LLVMContext &Ctx = *DAG.getContext();
+
+  if (N->getOpcode() == ISD::FP_TO_SINT) {
+    // An out-of-range result is poison, so the narrowing may drop bits.
+    if ((SrcBits != 32 && SrcBits != 64) || DstBits >= SrcBits ||
+        (DstBits != 8 && DstBits != 16 && DstBits != 32) ||
+        (SrcBits * Lanes) % 128 != 0 || !isPowerOf2_32(SrcBits * Lanes / 128))
+      return SDValue();
+    EVT IntVT = EVT::getVectorVT(Ctx, MVT::getIntegerVT(SrcBits), Lanes);
+    SDValue Conv = DAG.getNode(ISD::FP_TO_SINT, DL, IntVT, Src);
+    return DAG.getNode(ISD::TRUNCATE, DL, DstVT, Conv);
+  }
+
+  if ((DstBits != 32 && DstBits != 64) || SrcBits >= DstBits ||
+      (SrcBits != 8 && SrcBits != 16 && SrcBits != 32) ||
+      (DstBits * Lanes) % 128 != 0)
+    return SDValue();
+  EVT IntVT = EVT::getVectorVT(Ctx, MVT::getIntegerVT(DstBits), Lanes);
+  bool Signed = N->getOpcode() == ISD::SINT_TO_FP;
+  SDValue Ext = DAG.getNode(Signed ? ISD::SIGN_EXTEND : ISD::ZERO_EXTEND, DL,
+                            IntVT, Src);
+  // A zero-extended value is non-negative: the signed conversion is exact
+  // for it and is the one with a scalar fallback.
+  return DAG.getNode(ISD::SINT_TO_FP, DL, DstVT, Ext);
+}
+
+// X2000: a saturating float-to-integer conversion to elements narrower than
+// the float (Rust's `as i16`, `as u8`) is scalarized by the generic
+// legalization, about 12 instructions per lane. Convert at the float's
+// element size (ftrunc_s saturates there and gives 0 for a NaN), clamp to
+// the narrow range with max_s and min_s, and narrow with pckev.
+static SDValue
+performX2000FPToIntSatCombine(SDNode *N, SelectionDAG &DAG,
+                              TargetLowering::DAGCombinerInfo &DCI,
+                              const MipsSubtarget &Subtarget) {
+  if (!Subtarget.isX2000() || !Subtarget.hasMSA() || !Subtarget.isLittle() ||
+      !DCI.isBeforeLegalize())
+    return SDValue();
+  SDValue Src = N->getOperand(0);
+  EVT SrcVT = Src.getValueType();
+  EVT DstVT = N->getValueType(0);
+  if (!SrcVT.isFixedLengthVector() || !DstVT.isFixedLengthVector())
+    return SDValue();
+  unsigned Lanes = DstVT.getVectorNumElements();
+  unsigned SrcBits = SrcVT.getScalarSizeInBits();
+  unsigned DstBits = DstVT.getScalarSizeInBits();
+  unsigned SatBits = cast<VTSDNode>(N->getOperand(1))->getVT().getScalarSizeInBits();
+  if ((SrcBits != 32 && SrcBits != 64) || DstBits >= SrcBits ||
+      (DstBits != 8 && DstBits != 16 && DstBits != 32) || SatBits > DstBits ||
+      SatBits < 2 || (SrcBits * Lanes) % 128 != 0 ||
+      !isPowerOf2_32(SrcBits * Lanes / 128))
+    return SDValue();
+  SDLoc DL(N);
+  bool Signed = N->getOpcode() == ISD::FP_TO_SINT_SAT;
+  EVT IntVT = EVT::getVectorVT(*DAG.getContext(), MVT::getIntegerVT(SrcBits),
+                               Lanes);
+  // The signed conversion serves both: the unsigned range of a narrower
+  // type lies inside the signed range of the wide one.
+  SDValue Conv = DAG.getNode(ISD::FP_TO_SINT_SAT, DL, IntVT, Src,
+                             DAG.getValueType(IntVT.getScalarType()));
+  APInt Lo = Signed ? APInt::getSignedMinValue(SatBits).sext(SrcBits)
+                    : APInt::getZero(SrcBits);
+  APInt Hi = Signed ? APInt::getSignedMaxValue(SatBits).sext(SrcBits)
+                    : APInt::getMaxValue(SatBits).zext(SrcBits);
+  SDValue Clamp = DAG.getNode(ISD::SMAX, DL, IntVT, Conv,
+                              DAG.getConstant(Lo, DL, IntVT));
+  Clamp = DAG.getNode(ISD::SMIN, DL, IntVT, Clamp,
+                      DAG.getConstant(Hi, DL, IntVT));
+  return DAG.getNode(ISD::TRUNCATE, DL, DstVT, Clamp);
+}
+
 SDValue
 MipsSETargetLowering::PerformDAGCombine(SDNode *N, DAGCombinerInfo &DCI) const {
   SelectionDAG &DAG = DCI.DAG;
@@ -1250,6 +1451,18 @@ MipsSETargetLowering::PerformDAGCombine(SDNode *N, DAGCombinerInfo &DCI) const {
     break;
   case ISD::FP_TO_UINT:
     Val = performFP_TO_UINTCombine(N, DAG);
+    break;
+  case ISD::TRUNCATE:
+    Val = performX2000TRUNCATECombine(N, DAG, DCI, Subtarget);
+    break;
+  case ISD::SINT_TO_FP:
+  case ISD::UINT_TO_FP:
+  case ISD::FP_TO_SINT:
+    Val = performX2000IntFPCombine(N, DAG, DCI, Subtarget);
+    break;
+  case ISD::FP_TO_SINT_SAT:
+  case ISD::FP_TO_UINT_SAT:
+    Val = performX2000FPToIntSatCombine(N, DAG, DCI, Subtarget);
     break;
   }
 

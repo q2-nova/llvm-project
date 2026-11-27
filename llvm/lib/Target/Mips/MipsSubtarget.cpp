@@ -236,6 +236,18 @@ bool MipsSubtarget::isPositionIndependent() const {
 /// This overrides the PostRAScheduler bit in the SchedModel for any CPU.
 bool MipsSubtarget::enablePostRAScheduler() const { return true; }
 
+/// The X2000 issues in order: an instruction that waits for its operand
+/// holds up the ones behind it. Measured on the core, a vectorized i16 dot
+/// product whose 3-cycle MSA operations were emitted chain by chain took 94
+/// cycles per iteration where its 43 instructions need about 28. The
+/// machine scheduler interleaves independent chains before register
+/// allocation, which the post-RA scheduler cannot (the registers are
+/// already reused). It needs the X2000 latencies, so it is enabled for the
+/// CPU that selects the X2000 model, not for the feature alone.
+bool MipsSubtarget::enableMachineScheduler() const {
+  return isX2000() && getCPU() == "x2000";
+}
+
 void MipsSubtarget::getCriticalPathRCs(RegClassVector &CriticalPathRCs) const {
   CriticalPathRCs.clear();
   CriticalPathRCs.push_back(isGP64bit() ? &Mips::GPR64RegClass
