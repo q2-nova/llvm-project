@@ -582,13 +582,10 @@ InstructionCost
 MipsTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
                                    TTI::TargetCostKind CostKind) const {
   auto Base = [&]() { return BaseT::getIntrinsicInstrCost(ICA, CostKind); };
-  // The MSA lowering marks FLOG2, FEXP2 and FMA legal for vectors in the
-  // form its own intrinsics need: flog2 is the exponent (logb), fexp2 takes
-  // an integer exponent, and fmadd is selected for fma(a, b, c) as
-  // a + b * c. That serves mips.flog2, mips.fexp2 and mips.fmadd and is
-  // wrong for llvm.log2, llvm.exp2 (also what pow(2, x) becomes) and
-  // llvm.fma. Scalar code calls libm for all three; a vectorizer must
-  // never widen them.
+  // A vector llvm.log2 or llvm.exp2 (also what pow(2, x) becomes) is one
+  // libm call per lane, with every live MSA register saved around each call;
+  // scalar code makes the same calls. llvm.fma is fmadd, but no loop that
+  // uses it has been measured on the X2000. None of the three is widened.
   if (useX2000Costs() && ICA.getReturnType()->isVectorTy() &&
       (ICA.getID() == Intrinsic::log2 || ICA.getID() == Intrinsic::exp2 ||
        ICA.getID() == Intrinsic::fma))
