@@ -55,12 +55,12 @@ entry:
 
 declare <4 x float> @llvm.log2.v4f32(<4 x float> %val)
 
+; flog2.w gives the integral part of the logarithm. llvm.log2 is expanded.
 ; CHECK: flog2_w_test:
-; CHECK-DAG: lw [[R1:\$[0-9]+]], %got(llvm_mips_flog2_w_ARG1)
-; CHECK-DAG: ld.w [[WS:\$w[0-9]+]], 0([[R1]])
-; CHECK-DAG: flog2.w [[WD:\$w[0-9]+]], [[WS]]
-; CHECK-DAG: lw [[R2:\$[0-9]+]], %got(llvm_mips_flog2_w_RES)
-; CHECK-DAG: st.w [[WD]], 0([[R2]])
+; CHECK-NOT: flog2.w
+; CHECK-COUNT-4: %call16(log2f)
+; CHECK-NOT: flog2.w
+; CHECK: st.w {{\$w[0-9]+}}, 0(
 ; CHECK: .size flog2_w_test
 
 define void @flog2_d_test() nounwind {
@@ -73,12 +73,12 @@ entry:
 
 declare <2 x double> @llvm.log2.v2f64(<2 x double> %val)
 
+; flog2.d gives the integral part of the logarithm. llvm.log2 is expanded.
 ; CHECK: flog2_d_test:
-; CHECK-DAG: lw [[R1:\$[0-9]+]], %got(llvm_mips_flog2_d_ARG1)
-; CHECK-DAG: ld.d [[WS:\$w[0-9]+]], 0([[R1]])
-; CHECK-DAG: flog2.d [[WD:\$w[0-9]+]], [[WS]]
-; CHECK-DAG: lw [[R2:\$[0-9]+]], %got(llvm_mips_flog2_d_RES)
-; CHECK-DAG: st.d [[WD]], 0([[R2]])
+; CHECK-NOT: flog2.d
+; CHECK-COUNT-2: %call16(log2)
+; CHECK-NOT: flog2.d
+; CHECK: st.d {{\$w[0-9]+}}, 0(
 ; CHECK: .size flog2_d_test
 ;
 @llvm_mips_frint_w_ARG1 = global <4 x float> <float 0.000000e+00, float 1.000000e+00, float 2.000000e+00, float 3.000000e+00>, align 16

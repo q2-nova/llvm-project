@@ -245,11 +245,12 @@ define void @fexp2_v4f32(ptr %c, ptr %a) nounwind {
   %1 = load <4 x float>, ptr %a
   ; CHECK-DAG: ld.w [[R1:\$w[0-9]+]], 0($5)
   %2 = tail call <4 x float> @llvm.exp2.v4f32 (<4 x float> %1)
-  ; CHECK-DAG: ldi.w [[R3:\$w[0-9]+]], 1
-  ; CHECK-DAG: ffint_u.w [[R4:\$w[0-9]+]], [[R3]]
-  ; CHECK-DAG: fexp2.w [[R4:\$w[0-9]+]], [[R3]], [[R1]]
+  ; fexp2.w takes an integer exponent, llvm.exp2 a floating-point one.
+  ; CHECK-NOT: fexp2.w
+  ; CHECK-COUNT-4: jal exp2f
+  ; CHECK-NOT: fexp2.w
   store <4 x float> %2, ptr %c
-  ; CHECK-DAG: st.w [[R4]], 0($4)
+  ; CHECK: st.w {{\$w[0-9]+}}, 0(
 
   ret void
   ; CHECK: .size fexp2_v4f32
@@ -261,11 +262,11 @@ define void @fexp2_v2f64(ptr %c, ptr %a) nounwind {
   %1 = load <2 x double>, ptr %a
   ; CHECK-DAG: ld.d [[R1:\$w[0-9]+]], 0($5)
   %2 = tail call <2 x double> @llvm.exp2.v2f64 (<2 x double> %1)
-  ; CHECK-DAG: ldi.d [[R3:\$w[0-9]+]], 1
-  ; CHECK-DAG: ffint_u.d [[R4:\$w[0-9]+]], [[R3]]
-  ; CHECK-DAG: fexp2.d [[R4:\$w[0-9]+]], [[R3]], [[R1]]
+  ; CHECK-NOT: fexp2.d
+  ; CHECK-COUNT-2: jal exp2{{$}}
+  ; CHECK-NOT: fexp2.d
   store <2 x double> %2, ptr %c
-  ; CHECK-DAG: st.d [[R4]], 0($4)
+  ; CHECK: st.d {{\$w[0-9]+}}, 0(
 
   ret void
   ; CHECK: .size fexp2_v2f64
@@ -278,11 +279,13 @@ define void @fexp2_v4f32_2(ptr %c, ptr %a) nounwind {
   ; CHECK-DAG: ld.w [[R1:\$w[0-9]+]], 0($5)
   %2 = tail call <4 x float> @llvm.exp2.v4f32 (<4 x float> %1)
   %3 = fmul <4 x float> <float 2.0, float 2.0, float 2.0, float 2.0>, %2
-  ; CHECK-DAG: ldi.w [[R3:\$w[0-9]+]], 1
-  ; CHECK-DAG: ffint_u.w [[R4:\$w[0-9]+]], [[R3]]
-  ; CHECK-DAG: fexp2.w [[R5:\$w[0-9]+]], [[R4]], [[R1]]
+  ; A product with exp2 is not fexp2.w either.
+  ; CHECK-NOT: fexp2.w
+  ; CHECK-COUNT-4: jal exp2f
+  ; CHECK-NOT: fexp2.w
+  ; CHECK: {{fadd|fmul}}.w [[R2:\$w[0-9]+]]
   store <4 x float> %3, ptr %c
-  ; CHECK-DAG: st.w [[R5]], 0($4)
+  ; CHECK: st.w [[R2]], 0(
 
   ret void
   ; CHECK: .size fexp2_v4f32_2
@@ -295,11 +298,12 @@ define void @fexp2_v2f64_2(ptr %c, ptr %a) nounwind {
   ; CHECK-DAG: ld.d [[R1:\$w[0-9]+]], 0($5)
   %2 = tail call <2 x double> @llvm.exp2.v2f64 (<2 x double> %1)
   %3 = fmul <2 x double> <double 2.0, double 2.0>, %2
-  ; CHECK-DAG: ldi.d [[R2:\$w[0-9]+]], 1
-  ; CHECK-DAG: ffint_u.d [[R3:\$w[0-9]+]], [[R2]]
-  ; CHECK-DAG: fexp2.d [[R4:\$w[0-9]+]], [[R3]], [[R1]]
+  ; CHECK-NOT: fexp2.d
+  ; CHECK-COUNT-2: jal exp2{{$}}
+  ; CHECK-NOT: fexp2.d
+  ; CHECK: {{fadd|fmul}}.d [[R2:\$w[0-9]+]]
   store <2 x double> %3, ptr %c
-  ; CHECK-DAG: st.d [[R4]], 0($4)
+  ; CHECK: st.d [[R2]], 0(
 
   ret void
   ; CHECK: .size fexp2_v2f64_2
