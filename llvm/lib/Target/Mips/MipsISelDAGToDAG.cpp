@@ -306,7 +306,11 @@ void MipsDAGToDAGISel::Select(SDNode *Node) {
 #ifndef NDEBUG
   case ISD::LOAD:
   case ISD::STORE:
+    // MipsSETargetLowering::allowsMisalignedMemoryAccesses admits X2000 MSA
+    // vectors at any alignment.
     assert((Subtarget->systemSupportsUnalignedAccess() ||
+            (Subtarget->isX2000() && Subtarget->hasMSA() &&
+             cast<MemSDNode>(Node)->getMemoryVT().is128BitVector()) ||
             cast<MemSDNode>(Node)->getAlign() >=
                 cast<MemSDNode>(Node)->getMemoryVT().getStoreSize()) &&
            "Unexpected unaligned loads/stores.");
